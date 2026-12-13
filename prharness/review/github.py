@@ -9,6 +9,19 @@ API_VERSION = "2022-11-28"
 _PAGE_SIZE = 100
 
 
+def safe_repo_path(path: str) -> str | None:
+    """Return ``path`` if it is a plain repo-relative file path, else ``None``.
+
+    Rejects empty, absolute, backslash, and ``.``/``..``/empty segments so a path can never
+    climb out of ``/repos/{repo}/contents/`` once httpx normalizes the URL.
+    """
+    if not path or "\\" in path or any(ord(c) < 0x20 for c in path):
+        return None
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        return None
+    return path
+
+
 class GitHubClient:
     """Minimal async GitHub REST client for reading PRs and posting reviews."""
 
@@ -30,6 +43,8 @@ class GitHubClient:
         return response.text
 
     async def get_file(self, repo: str, path: str, ref: str) -> str | None:
+        if safe_repo_path(path) is None:
+            return None
         response = await self._client.get(
             f"{self._api}/repos/{repo}/contents/{quote(path)}",
             params={"ref": ref},
