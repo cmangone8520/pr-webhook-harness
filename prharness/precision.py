@@ -16,6 +16,7 @@ acknowledged; ``strict`` also counts ignored comments as misses.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import Counter
 from collections.abc import AsyncIterator, Iterable
@@ -26,6 +27,7 @@ from typing import Any
 from .review.github import GitHubClient
 
 AI_HEADER_PREFIX = "## AI "
+_FETCH_CONCURRENCY = 8
 
 FIXED = "fixed"
 RESOLVED = "resolved"
@@ -238,6 +240,25 @@ async def pr_outcomes(
                 )
             )
     return outcomes
+
+
+async def collect_outcomes(
+    github: GitHubClient,
+    repo: str,
+    numbers: Iterable[int],
+    reviewer_login: str = "",
+    *,
+    concurrency: int = _FETCH_CONCURRENCY,
+) -> list[CommentOutcome]:
+    """Fetch outcomes across ``numbers`` with bounded concurrency, preserving PR order."""
+    semaphore = asyncio.Semaphore(max(1, concurrency))
+
+    async def fetch(number: int) -> list[CommentOutcome]:
+        async with semaphore:
+            return await pr_outcomes(github, repo, number, reviewer_login)
+
+    batches = await asyncio.gather(*(fetch(number) for number in numbers))
+    return [outcome for batch in batches for outcome in batch]
 
 
 def summarize(outcomes: Iterable[CommentOutcome], by: str = "reviewer") -> dict[str, Stats]:
