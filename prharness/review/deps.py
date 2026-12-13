@@ -25,6 +25,8 @@ _EXACT_PY = re.compile(r"^===?\s*([0-9][^\s,*]*)$")
 _EXACT_PLAIN = re.compile(r"^=?=?\s*v?(\d+(?:\.\d+)*(?:[-+.]?[0-9A-Za-z.+-]+)?)$")
 _LOWER_BOUND = re.compile(r"(?:>=|~=|\^|~|>)\s*v?(\d[0-9A-Za-z.+-]*)")
 _GO_REQUIRE_BLOCK = re.compile(r"^require\s*\($")
+_JSON_KEY = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"\s*:')
+_TOML_PKG_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 _OSV_SEVERITY = {"critical": "critical", "high": "high", "moderate": "medium", "medium": "medium"}
 _COPYLEFT = re.compile(r"\b(?:A?GPL|SSPL)", re.IGNORECASE)
 _LOCKFILES = {"package-lock.json", "poetry.lock", "uv.lock"}
@@ -142,11 +144,29 @@ def _normalize_py(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _line_of(content: str, needle: str) -> int:
-    for i, text in enumerate(content.splitlines(), 1):
+def _line_of(lines: list[str], needle: str) -> int:
+    for i, text in enumerate(lines, 1):
         if needle in text:
             return i
     return 1
+
+
+def _index_json_keys(content: str) -> dict[str, int]:
+    """Map each JSON object key to the first 1-based line number it appears on."""
+    index: dict[str, int] = {}
+    for i, text in enumerate(content.splitlines(), 1):
+        for m in _JSON_KEY.finditer(text):
+            index.setdefault(m.group(1), i)
+    return index
+
+
+def _index_toml_names(content: str) -> dict[str, int]:
+    """Map each top-level ``name = "..."`` value to its first 1-based line number."""
+    index: dict[str, int] = {}
+    for i, text in enumerate(content.splitlines(), 1):
+        if m := _TOML_PKG_NAME.match(text):
+            index.setdefault(m.group(1), i)
+    return index
 
 
 def _parse_requirements(path: str, content: str) -> list[Dependency]:
@@ -162,6 +182,7 @@ def _parse_requirements(path: str, content: str) -> list[Dependency]:
 
 def _parse_pyproject(path: str, content: str) -> list[Dependency]:
     data = tomllib.loads(content)
+    lines = content.splitlines()
     project = data.get("project") or {}
     reqs = list(project.get("dependencies") or [])
     for group in (project.get("optional-dependencies") or {}).values():
@@ -171,7 +192,7 @@ def _parse_pyproject(path: str, content: str) -> list[Dependency]:
     deps = []
     for req in reqs:
         if m := _PY_REQ.match(req):
-            deps.append(_py_dep(m.group(1), m.group(2), path, _line_of(content, f'"{req}')))
+            deps.append(_py_dep(m.group(1), m.group(2), path, _line_of(lines, f'"{req}')))
     poetry = (data.get("tool") or {}).get("poetry") or {}
     tables = [poetry.get("dependencies") or {}]
     tables += [g.get("dependencies") or {} for g in (poetry.get("group") or {}).values()]
@@ -180,24 +201,26 @@ def _parse_pyproject(path: str, content: str) -> list[Dependency]:
             if name.lower() == "python":
                 continue
             spec = value if isinstance(value, str) else str(value.get("version", ""))
-            deps.append(_py_dep(name, spec, path, _line_of(content, name), plain=True))
+            deps.append(_py_dep(name, spec, path, _line_of(lines, name), plain=True))
     return deps
 
 
 def _parse_package_json(path: str, content: str) -> list[Dependency]:
     data = json.loads(content)
+    line_index = _index_json_keys(content)
     deps = []
     for section in ("dependencies", "devDependencies", "optionalDependencies"):
         for name, spec in (data.get(section) or {}).items():
             spec = str(spec)
             exact = _EXACT_PLAIN.match(spec)
-            line = _line_of(content, f'"{name}"')
+            line = line_index.get(name, 1)
             deps.append(Dependency("npm", name, spec, exact.group(1) if exact else "", path, line))
     return deps
 
 
 def _parse_package_lock(path: str, content: str) -> list[Dependency]:
     data = json.loads(content)
+    line_index = _index_json_keys(content)
     seen, deps = set(), []
     entries = data.get("packages")
     if entries is None:  # lockfileVersion 1
@@ -209,17 +232,18 @@ def _parse_package_lock(path: str, content: str) -> list[Dependency]:
         if (name, info["version"]) in seen:
             continue
         seen.add((name, info["version"]))
-        line = _line_of(content, f'"{key}"')
+        line = line_index.get(key, 1)
         deps.append(Dependency("npm", name, info["version"], info["version"], path, line, True))
     return deps
 
 
 def _parse_toml_lock(path: str, content: str) -> list[Dependency]:
+    line_index = _index_toml_names(content)
     deps = []
     for pkg in tomllib.loads(content).get("package") or []:
         name, version = pkg.get("name"), pkg.get("version")
         if name and version:
-            line = _line_of(content, f'name = "{name}"')
+            line = line_index.get(name, 1)
             deps.append(Dependency("PyPI", _normalize_py(name), version, version, path, line, True))
     return deps
 
