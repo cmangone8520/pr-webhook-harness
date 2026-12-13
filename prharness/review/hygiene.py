@@ -26,7 +26,9 @@ _GENERATED = re.compile(
     r"|_pb2\.py$|\.snap$|\.generated\.\w+$"
 )
 _DEPS = re.compile(r"(?:^|/)(?:requirements[^/]*\.txt|pyproject\.toml|package\.json|go\.mod)$")
-_BAD_COMMIT = re.compile(r"^(?:wip\b|fixup!|squash!|temp\b|tmp\b|asdf|test$|update$|\.+$)", re.I)
+_BAD_COMMIT = re.compile(
+    r"^(?:wip\b|fixup!|squash!|temp\b|tmp\b|asdf|test$|update$|\.+$)", re.IGNORECASE
+)
 
 
 @dataclass
