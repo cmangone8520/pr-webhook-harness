@@ -29,7 +29,6 @@ _JSON_KEY = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"(\s*:)?')
 _TOML_PKG_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 _OSV_SEVERITY = {"critical": "critical", "high": "high", "moderate": "medium", "medium": "medium"}
 _COPYLEFT = re.compile(r"\b(?:A?GPL|SSPL)", re.IGNORECASE)
-_LOCKFILES = {"package-lock.json", "poetry.lock", "uv.lock"}
 _FETCH_CONCURRENCY = 8
 
 POPULAR: dict[str, tuple[str, ...]] = {
@@ -343,7 +342,9 @@ class DependencyScanner:
             notes.append(f"OSV.dev lookup failed ({type(exc).__name__}).")
         return findings, facts, notes
 
-    def _registry_findings(self, change: DependencyChange, meta: _Metadata | None) -> list:
+    def _registry_findings(
+        self, change: DependencyChange, meta: _Metadata | None
+    ) -> list[ScanFinding]:
         dep = change.dep
 
         def finding(rule: str, severity: str, message: str, cwe: str) -> ScanFinding:
@@ -525,7 +526,7 @@ class DependencyScanner:
 
 
 def _parse_time(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
