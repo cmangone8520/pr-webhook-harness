@@ -1,6 +1,8 @@
 import asyncio
 import threading
 
+import pytest
+
 from prharness import Handler, PullRequestEvent
 from prharness.config import Settings
 from prharness.dispatcher import Dispatcher
@@ -62,3 +64,31 @@ async def test_per_handler_action_filter(settings, sample_payload) -> None:
         PullRequestEvent.from_payload(sample_payload, "d")
     )
     assert results == [] and handler.events == []
+
+
+async def test_aclose_closes_remaining_handlers_on_error(settings) -> None:
+    closed: list[str] = []
+
+    class BrokenClose(Handler):
+        name = "broken"
+
+        async def handle(self, event: PullRequestEvent) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            closed.append(self.name)
+            raise RuntimeError("close failed")
+
+    class HealthyClose(Handler):
+        name = "healthy"
+
+        async def handle(self, event: PullRequestEvent) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            closed.append(self.name)
+
+    dispatcher = Dispatcher([BrokenClose(settings), HealthyClose(settings)], timeout_seconds=1)
+    with pytest.raises(RuntimeError, match="close failed"):
+        await dispatcher.aclose()
+    assert closed == ["broken", "healthy"]

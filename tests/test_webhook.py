@@ -86,10 +86,8 @@ def test_wildcard_actions_and_ignore_drafts(settings, sample_payload, signed_hea
 
 
 def test_malformed_payload(client, signed_headers) -> None:
-    body = b"not json"
-    assert post(client, body, signed_headers(body)).status_code == 400
-    body = json.dumps({"action": "opened"}).encode()
-    assert post(client, body, signed_headers(body)).status_code == 400
+    for body in (b"not json", b"[]", b'"text"', json.dumps({"action": "opened"}).encode()):
+        assert post(client, body, signed_headers(body)).status_code == 400
 
 
 def test_payload_too_large(settings, signed_headers) -> None:

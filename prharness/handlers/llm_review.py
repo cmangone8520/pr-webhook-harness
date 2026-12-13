@@ -88,13 +88,13 @@ class LLMReviewHandler(Handler):
         super().__init__(settings)
         missing = [
             env
-            for env, value in (
-                ("OPENAI_API_KEY", settings.openai_api_key),
-                ("GITHUB_TOKEN", settings.github_token),
+            for env, value, provided in (
+                ("OPENAI_API_KEY", settings.openai_api_key, openai_client is not None),
+                ("GITHUB_TOKEN", settings.github_token, github is not None),
             )
-            if not value.get_secret_value().strip()
+            if not provided and not value.get_secret_value().strip()
         ]
-        if missing and (github is None or openai_client is None):
+        if missing:
             raise ValueError(f"{self.name} handler requires {', '.join(missing)}")
         self._github = github or GitHubClient(
             settings.github_token.get_secret_value(), settings.github_api_url
@@ -246,8 +246,10 @@ class LLMReviewHandler(Handler):
         return "\n".join(parts)
 
     async def aclose(self) -> None:
-        await self._github.aclose()
-        await self._openai.close()
+        try:
+            await self._github.aclose()
+        finally:
+            await self._openai.close()
 
 
 def _drop_repeats(result: ReviewResult, previous: Sequence[PriorComment]) -> ReviewResult:

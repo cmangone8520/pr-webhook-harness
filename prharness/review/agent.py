@@ -95,7 +95,7 @@ class ReviewAgent:
 
             for call in calls:
                 name = call.function.name
-                args = _parse_args(call.function.arguments)
+                args = parse_tool_args(call.function.arguments)
                 if name == self._submit_name:
                     return _to_result(args)
                 if name == "read_file" and file_reads < self._max_file_reads:
@@ -149,7 +149,7 @@ def _user_prompt(event: PullRequestEvent, diff: str, truncated: bool) -> str:
     )
 
 
-def _parse_args(raw: str | None) -> dict[str, Any]:
+def parse_tool_args(raw: str | None) -> dict[str, Any]:
     try:
         value = json.loads(raw or "{}")
     except json.JSONDecodeError:

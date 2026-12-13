@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
 from .events import PullRequestEvent
@@ -33,8 +35,14 @@ class Dispatcher:
         return list(await asyncio.gather(*(run_handler(h, event, self._timeout) for h in targets)))
 
     async def aclose(self) -> None:
-        for handler in self.handlers:
-            await handler.aclose()
+        await aclose_handlers(self.handlers)
+
+
+async def aclose_handlers(handlers: Sequence[Handler]) -> None:
+    """Close every handler even if an earlier ``aclose`` raises."""
+    async with AsyncExitStack() as stack:
+        for handler in reversed(handlers):
+            stack.push_async_callback(handler.aclose)
 
 
 async def run_handler(
