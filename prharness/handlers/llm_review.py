@@ -130,19 +130,31 @@ class LLMReviewHandler(Handler):
         unknown, or history was rewritten (force-push/rebase) so the old commit isn't an ancestor.
         """
         repo, number = event.repo_full_name, event.number
-        pr_diff = await self._github.get_diff(repo, number)
-        if not pr_diff.strip():
-            log.info("%s skipped: empty diff pr=%s#%d", self.name, repo, number)
-            return None
-        full = ReviewScope(pr_diff, pr_diff)
-        if event.action == "opened":
-            return full
-        login = await self._reviewer_login()
-        if login is None:
-            return full
+        if event.action != "opened" and self._login_resolved and self._login is not None:
+            pr_diff, reviews = await asyncio.gather(
+                self._github.get_diff(repo, number),
+                self._github.list_reviews(repo, number),
+            )
+            if not pr_diff.strip():
+                log.info("%s skipped: empty diff pr=%s#%d", self.name, repo, number)
+                return None
+            full = ReviewScope(pr_diff, pr_diff)
+            login = self._login
+        else:
+            pr_diff = await self._github.get_diff(repo, number)
+            if not pr_diff.strip():
+                log.info("%s skipped: empty diff pr=%s#%d", self.name, repo, number)
+                return None
+            full = ReviewScope(pr_diff, pr_diff)
+            if event.action == "opened":
+                return full
+            login = await self._reviewer_login()
+            if login is None:
+                return full
+            reviews = await self._github.list_reviews(repo, number)
         mine = [
             r
-            for r in await self._github.list_reviews(repo, number)
+            for r in reviews
             if (r.get("user") or {}).get("login") == login
             and (r.get("body") or "").startswith(self.header)
         ]
@@ -152,8 +164,10 @@ class LLMReviewHandler(Handler):
         if last == event.head_sha:
             log.info("%s skipped: head already reviewed pr=%s#%d", self.name, repo, number)
             return None
-        previous = await self._previous_comments(event, {r["id"] for r in mine})
-        compare = await self._github.get_compare(repo, last, event.head_sha)
+        previous, compare = await asyncio.gather(
+            self._previous_comments(event, {r["id"] for r in mine}),
+            self._github.get_compare(repo, last, event.head_sha),
+        )
         if compare is None or compare.get("status") != "ahead":
             log.info("%s full re-review (history rewritten) pr=%s#%d", self.name, repo, number)
             return ReviewScope(pr_diff, pr_diff, previous=previous)

@@ -252,3 +252,50 @@ async def test_aclose_closes_openai_when_github_close_fails(review_settings: Set
 def test_secrets_not_in_repr(settings: Settings) -> None:
     settings.openai_api_key = "sk-very-secret"
     assert "sk-very-secret" not in repr(settings)
+
+
+@respx.mock
+async def test_batched_read_file_calls_run_concurrently_and_respect_budget(
+    review_settings: Settings, event: PullRequestEvent
+) -> None:
+    import asyncio
+
+    from prharness.review.agent import ReviewAgent
+
+    in_flight = 0
+    max_in_flight = 0
+
+    async def slow_read(path: str) -> str | None:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.02)
+        in_flight -= 1
+        return f"content:{path}"
+
+    llm = respx.post(f"{OPENAI}/chat/completions").mock(
+        side_effect=[
+            completion(
+                ("read_file", {"path": "a.py"}),
+                ("read_file", {"path": "b.py"}),
+                ("read_file", {"path": "c.py"}),
+            ),
+            completion(("submit_review", {"summary": "LGTM", "comments": []})),
+        ]
+    )
+    client = AsyncOpenAI(api_key="k", base_url=OPENAI, http_client=httpx.AsyncClient())
+    agent = ReviewAgent(client, "test-model", max_turns=3, max_file_reads=2, max_file_chars=1000)
+    await agent.review(event, DIFF, slow_read)
+    await client.close()
+
+    assert max_in_flight == 2
+    tool_outputs = [
+        m["content"]
+        for m in json.loads(llm.calls[1].request.content)["messages"]
+        if m["role"] == "tool"
+    ]
+    assert tool_outputs == [
+        "content:a.py",
+        "content:b.py",
+        "File read budget exhausted; submit your review.",
+    ]

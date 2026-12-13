@@ -77,13 +77,26 @@ django = "4.2.1"
         ("react", "", 4),
     ]
     lock = json.dumps(
-        {"packages": {"": {}, "node_modules/a/node_modules/@s/b": {"version": "1.0.0"}}}, indent=1
+        {
+            "packages": {
+                "": {},
+                "node_modules/a": {"version": "0.1.0"},
+                "node_modules/a/node_modules/@s/b": {"version": "1.0.0"},
+            }
+        },
+        indent=1,
     )
-    [b] = parse_manifest("package-lock.json", lock)
-    assert (b.name, b.version, b.lockfile) == ("@s/b", "1.0.0", True)
-    uv = '[[package]]\nname = "Jinja2"\nversion = "3.1.2"\n'
+    [a, b] = parse_manifest("package-lock.json", lock)
+    assert (a.name, a.version, a.lockfile, a.line) == ("a", "0.1.0", True, 4)
+    assert (b.name, b.version, b.lockfile, b.line) == ("@s/b", "1.0.0", True, 7)
+    uv = (
+        '[[package]]\nname = "app"\nversion = "0.1.0"\n'
+        'dependencies = [{ name = "Jinja2" }]\n\n'
+        '[[package]]\nname = "Jinja2"\nversion = "3.1.2"\n'
+    )
     assert [(d.name, d.version, d.line) for d in parse_manifest("uv.lock", uv)] == [
-        ("jinja2", "3.1.2", 2)
+        ("app", "0.1.0", 2),
+        ("jinja2", "3.1.2", 7),
     ]
     gomod = (
         "module x\n\nrequire github.com/a/b v1.2.3\n"
