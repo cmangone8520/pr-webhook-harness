@@ -175,3 +175,54 @@ def test_filter_files_keeps_only_pr_files() -> None:
 
 def test_pushes_are_dispatched_by_default(settings: Settings) -> None:
     assert {"opened", "synchronize"} <= settings.pr_action_set
+
+
+async def test_scope_fetches_independent_github_calls_concurrently(
+    settings: Settings, event: PullRequestEvent
+) -> None:
+    import asyncio
+
+    in_flight = 0
+    max_in_flight = 0
+
+    class TrackingGitHub:
+        async def _pause(self) -> None:
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+
+        async def get_diff(self, repo: str, number: int) -> str:
+            await self._pause()
+            return DIFF
+
+        async def list_reviews(self, repo: str, number: int) -> list[dict]:
+            await self._pause()
+            return [
+                {"id": 7, "user": {"login": "bot"}, "body": f"{HEADER}\n\nx", "commit_id": "a" * 40}
+            ]
+
+        async def list_review_comments(self, repo: str, number: int) -> list[dict]:
+            await self._pause()
+            return [
+                {
+                    "pull_request_review_id": 7,
+                    "path": "app.py",
+                    "line": 2,
+                    "body": "**[high] bug**\n\nOld.",
+                }
+            ]
+
+        async def get_compare(self, repo: str, base: str, head: str) -> dict:
+            await self._pause()
+            return {"status": "ahead"}
+
+        async def get_compare_diff(self, repo: str, base: str, head: str) -> str:
+            return INCREMENTAL
+
+    settings.github_reviewer_login = "bot"
+    h = CodeReviewHandler(settings, github=TrackingGitHub(), openai_client=object())  # type: ignore[arg-type]
+    scope = await h._scope(event)
+    assert scope is not None and scope.incremental
+    assert max_in_flight == 2
