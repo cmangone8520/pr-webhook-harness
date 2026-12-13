@@ -14,7 +14,9 @@ from .scanners import ScanFinding
 
 SOURCE = "infra-scan"
 
-_K8S = re.compile(r"^apiVersion:\s*\S+.*^kind:\s*\S+|^kind:\s*\S+.*^apiVersion:", re.M | re.S)
+_K8S = re.compile(
+    r"^apiVersion:\s*\S+.*^kind:\s*\S+|^kind:\s*\S+.*^apiVersion:", re.MULTILINE | re.DOTALL
+)
 _GHA_PRIVILEGED_TRIGGER = re.compile(r"\b(?:pull_request_target|workflow_run)\b")
 _GHA_PR_HEAD_REF = re.compile(
     r"\bref:\s*\$\{\{\s*(?:github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref"
@@ -31,11 +33,11 @@ _GHA_WRITE_PERMISSION = re.compile(r"^\s*[a-z-]+:\s*write\b")
 _GHA_ON = re.compile(r"^['\"]?on['\"]?\s*:")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _SECRET_NAME = re.compile(r"(?i)(?:key|secret|token|passw(?:or)?d|pwd|credentials?)$")
-_FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", re.I)
-_ENV_ARG = re.compile(r"^\s*(ENV|ARG)\s+([A-Za-z_][A-Za-z0-9_]*)[=\s]+(\S+)", re.I)
+_FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", re.IGNORECASE)
+_ENV_ARG = re.compile(r"^\s*(ENV|ARG)\s+([A-Za-z_][A-Za-z0-9_]*)[=\s]+(\S+)", re.IGNORECASE)
 _PIPE_TO_SHELL = re.compile(r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b")
-_ADD_REMOTE = re.compile(r"^\s*ADD\s+(?:--\S+\s+)*https?://", re.I)
-_USER = re.compile(r"^\s*USER\s+(\S+)", re.I)
+_ADD_REMOTE = re.compile(r"^\s*ADD\s+(?:--\S+\s+)*https?://", re.IGNORECASE)
+_USER = re.compile(r"^\s*USER\s+(\S+)", re.IGNORECASE)
 
 Rule = tuple[str, re.Pattern[str], str, str, str]  # id, pattern, severity, cwe, message
 _LINE_RULES: dict[str, tuple[Rule, ...]] = {
@@ -120,7 +122,7 @@ def _line_rules(kind: str, lines: list[str]) -> Iterator[Hit]:
 def _workflow(_: str, lines: list[str]) -> Iterator[Hit]:
     code = "\n".join(t.split(" #", 1)[0] for t in lines if not t.lstrip().startswith("#"))
     privileged = bool(_GHA_PRIVILEGED_TRIGGER.search(code))
-    has_permissions = re.search(r"^\s*permissions:", code, re.M) is not None
+    has_permissions = re.search(r"^\s*permissions:", code, re.MULTILINE) is not None
     script_indent: int | None = None
     for i, text in enumerate(lines, 1):
         stripped = text.lstrip()
@@ -166,16 +168,19 @@ def _workflow(_: str, lines: list[str]) -> Iterator[Hit]:
                 "CWE-250",
                 ("Write-scoped GITHUB_TOKEN in a workflow triggered by untrusted events."),
             )
-        if (m := _GHA_USES.match(text)) and not m.group(1).startswith(("./", "docker://")):
-            if not _SHA.match(m.group(2)):
-                first_party = m.group(1).split("/")[0] in ("actions", "github")
-                yield (
-                    i,
-                    "gha-unpinned-action",
-                    "low" if first_party else "medium",
-                    "CWE-1357",
-                    (f"`{m.group(1)}@{m.group(2)}` is a mutable ref; pin to a full commit SHA."),
-                )
+        if (
+            (m := _GHA_USES.match(text))
+            and not m.group(1).startswith(("./", "docker://"))
+            and not _SHA.match(m.group(2))
+        ):
+            first_party = m.group(1).split("/")[0] in ("actions", "github")
+            yield (
+                i,
+                "gha-unpinned-action",
+                "low" if first_party else "medium",
+                "CWE-1357",
+                (f"`{m.group(1)}@{m.group(2)}` is a mutable ref; pin to a full commit SHA."),
+            )
         if not has_permissions and _GHA_ON.match(text):
             yield (
                 i,
@@ -208,18 +213,21 @@ def _dockerfile(_: str, lines: list[str]) -> Iterator[Hit]:
                     "CWE-1357",
                     (f"Base image `{image}` is not pinned to a version or digest."),
                 )
-        if (m := _ENV_ARG.match(text)) and _SECRET_NAME.search(m.group(2)):
-            if not m.group(3).startswith("$"):
-                yield (
-                    i,
-                    "docker-secret-in-image",
-                    "high",
-                    "CWE-798",
-                    (
-                        f"{m.group(1).upper()} `{m.group(2)}` bakes a secret into the image layers "
-                        "and history; use build secrets or runtime env instead."
-                    ),
-                )
+        if (
+            (m := _ENV_ARG.match(text))
+            and _SECRET_NAME.search(m.group(2))
+            and not m.group(3).startswith("$")
+        ):
+            yield (
+                i,
+                "docker-secret-in-image",
+                "high",
+                "CWE-798",
+                (
+                    f"{m.group(1).upper()} `{m.group(2)}` bakes a secret into the image layers "
+                    "and history; use build secrets or runtime env instead."
+                ),
+            )
         if _PIPE_TO_SHELL.search(text):
             yield (
                 i,
