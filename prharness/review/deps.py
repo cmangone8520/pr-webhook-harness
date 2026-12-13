@@ -25,7 +25,7 @@ _EXACT_PY = re.compile(r"^===?\s*([0-9][^\s,*]*)$")
 _EXACT_PLAIN = re.compile(r"^=?=?\s*v?(\d+(?:\.\d+)*(?:[-+.]?[0-9A-Za-z.+-]+)?)$")
 _LOWER_BOUND = re.compile(r"(?:>=|~=|\^|~|>)\s*v?(\d[0-9A-Za-z.+-]*)")
 _GO_REQUIRE_BLOCK = re.compile(r"^require\s*\($")
-_JSON_KEY = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"\s*:')
+_JSON_KEY = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"(\s*:)?')
 _TOML_PKG_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 _OSV_SEVERITY = {"critical": "critical", "high": "high", "moderate": "medium", "medium": "medium"}
 _COPYLEFT = re.compile(r"\b(?:A?GPL|SSPL)", re.IGNORECASE)
@@ -156,7 +156,8 @@ def _index_json_keys(content: str) -> dict[str, int]:
     index: dict[str, int] = {}
     for i, text in enumerate(content.splitlines(), 1):
         for m in _JSON_KEY.finditer(text):
-            index.setdefault(m.group(1), i)
+            if m.group(2):
+                index.setdefault(m.group(1), i)
     return index
 
 
