@@ -12,9 +12,12 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from ..events import PullRequestEvent
+from .github import safe_repo_path
 from .prompt import READ_FILE_TOOL, SUBMIT_REVIEW_TOOL, SYSTEM_PROMPT
 
 log = logging.getLogger("prharness.review.agent")
+
+INVALID_PATH = "Invalid path; pass a repo-relative file path without '.' or '..' segments."
 
 FileReader = Callable[[str], Awaitable[str | None]]
 
@@ -111,7 +114,10 @@ class ReviewAgent:
                     log.info(
                         "agent read_file path=%s pr=%s#%d", path, event.repo_full_name, event.number
                     )
-                    pending.append((idx, path))
+                    if safe_repo_path(path) is None:
+                        outputs[idx] = INVALID_PATH
+                    else:
+                        pending.append((idx, path))
                 elif name == "read_file":
                     outputs[idx] = "File read budget exhausted; submit your review."
                 else:

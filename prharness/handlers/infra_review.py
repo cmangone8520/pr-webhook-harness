@@ -12,7 +12,12 @@ from ..review.diff import added_lines, truncate_diff
 from ..review.github import GitHubClient
 from ..review.infra import SOURCE, infra_kind, is_infra_candidate, scan_infra
 from ..review.infra_prompt import INFRA_SYSTEM_PROMPT, SUBMIT_INFRA_REVIEW_TOOL
-from ..review.scanners import ScannerUnavailableError, SemgrepScanner, scanner_context
+from ..review.scanners import (
+    ScanFinding,
+    ScannerUnavailableError,
+    SemgrepScanner,
+    scanner_context,
+)
 from .llm_review import LLMReviewHandler, ReviewScope
 from .security_review import attribute_sources
 
@@ -102,7 +107,12 @@ class InfraReviewHandler(LLMReviewHandler):
         fetched = await asyncio.gather(*(fetch(p) for p in paths))
         return {path: content for path, content in fetched if content is not None}
 
-    async def _run_semgrep(self, files, added, event):
+    async def _run_semgrep(
+        self,
+        files: dict[str, str],
+        added: dict[str, set[int]],
+        event: PullRequestEvent,
+    ) -> tuple[list[ScanFinding], str]:
         if self._semgrep is None:
             return [], "Semgrep: disabled."
         try:
