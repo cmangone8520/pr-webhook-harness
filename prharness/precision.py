@@ -257,7 +257,14 @@ async def collect_outcomes(
         async with semaphore:
             return await pr_outcomes(github, repo, number, reviewer_login)
 
-    batches = await asyncio.gather(*(fetch(number) for number in numbers))
+    tasks = [asyncio.create_task(fetch(number)) for number in numbers]
+    try:
+        batches = await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
     return [outcome for batch in batches for outcome in batch]
 
 
