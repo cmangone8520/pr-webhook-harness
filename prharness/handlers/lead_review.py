@@ -83,6 +83,8 @@ class LeadReviewHandler(LLMReviewHandler):
         )
         calls = response.choices[0].message.tool_calls if response.choices else None
         args = parse_tool_args(calls[0].function.arguments) if calls else {}
+        if not args:
+            raise RuntimeError("lead review agent did not submit a valid review")
         findings = sum(len(c) for c in by_review.values())
         body = _render(args, reviewers, findings, self._model)
         result = await self._github.create_review(

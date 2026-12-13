@@ -155,7 +155,7 @@ async def test_handles_malformed_tool_arguments(handler, event) -> None:
         return_value=httpx.Response(200, json={"id": 10})
     )
 
-    await handler.handle(event)
+    with pytest.raises(RuntimeError, match="did not submit a valid review"):
+        await handler.handle(event)
 
-    posted = json.loads(reviews.calls.last.request.content)
-    assert "**Overall risk: UNKNOWN**" in posted["body"]
+    assert not reviews.called
