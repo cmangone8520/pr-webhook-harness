@@ -16,4 +16,4 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: pipx install semgrep==1.189.0
       - run: ruff check prharness tests examples scripts
-      - run: pytest -q
+      - run: pytest -q --cov --cov-report=term-missing --cov-fail-under=95

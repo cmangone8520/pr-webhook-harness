@@ -14,6 +14,7 @@ from prharness.precision import (
     RESOLVED,
     CommentOutcome,
     classify_thread,
+    collect_outcomes,
     parse_label,
     pr_outcomes,
     render_markdown,
@@ -198,3 +199,39 @@ async def test_graphql_errors_raise():
     with pytest.raises(RuntimeError, match="bad"):
         await select_prs(github, "o/r", states=["open"], limit=1)
     await github.aclose()
+
+
+async def test_collect_outcomes_bounds_concurrency_and_preserves_order():
+    import asyncio
+
+    in_flight = 0
+    max_in_flight = 0
+
+    class TrackingGitHub:
+        async def graphql(self, query, variables):
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            num = variables["number"]
+            if "reviewThreads" not in query:
+                reviews = [
+                    {
+                        "databaseId": num,
+                        "body": "## AI code quality review\n\nx",
+                        "author": {"login": BOT},
+                    }
+                ]
+                return pr_page(reviews, "reviews", state="MERGED")["data"]
+            return pr_page([thread(comment(review=num), outdated=True)], "reviewThreads")["data"]
+
+    outcomes = await collect_outcomes(
+        TrackingGitHub(),  # type: ignore[arg-type]
+        "o/r",
+        [10, 20, 30, 40, 50],
+        BOT,
+        concurrency=3,
+    )
+    assert max_in_flight == 3
+    assert [o.pr for o in outcomes] == [10, 20, 30, 40, 50]
