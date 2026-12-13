@@ -106,3 +106,56 @@ async def test_skips_without_specialist_reviews(handler, event) -> None:
     llm = respx.post(f"{OPENAI}/chat/completions")
     await handler.handle(event)
     assert not llm.called
+
+
+@respx.mock
+async def test_handles_malformed_tool_arguments(handler, event) -> None:
+    sha = event.head_sha
+    respx.get(f"{REPO}/pulls/42").mock(return_value=httpx.Response(200, text=DIFF))
+    respx.get(url__regex=rf"{REPO}/pulls/42/reviews(\?.*)?$").mock(
+        return_value=httpx.Response(
+            200, json=[review(1, "## AI code quality review\n\nLooks ok.", sha)]
+        )
+    )
+    respx.get(url__regex=rf"{REPO}/pulls/42/comments(\?.*)?$").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    respx.post(f"{OPENAI}/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "c",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_0",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "submit_lead_review",
+                                        "arguments": "{invalid json",
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            },
+        )
+    )
+    reviews = respx.post(f"{REPO}/pulls/42/reviews").mock(
+        return_value=httpx.Response(200, json={"id": 10})
+    )
+
+    with pytest.raises(RuntimeError, match="did not submit a valid review"):
+        await handler.handle(event)
+
+    assert not reviews.called

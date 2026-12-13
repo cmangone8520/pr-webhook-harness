@@ -214,6 +214,41 @@ def test_requires_secrets(settings: Settings) -> None:
         build_handlers(settings)
 
 
+def test_injected_client_only_requires_missing_peer_secret(settings: Settings) -> None:
+    settings.openai_api_key = "sk-test"
+    handler = CodeReviewHandler(settings, github=GitHubClient("gh-token", GH))
+    assert handler is not None
+    settings.openai_api_key = ""
+    with pytest.raises(ValueError, match="OPENAI_API_KEY") as exc:
+        CodeReviewHandler(settings, github=GitHubClient("gh-token", GH))
+    assert "GITHUB_TOKEN" not in str(exc.value)
+
+
+async def test_aclose_closes_openai_when_github_close_fails(review_settings: Settings) -> None:
+    closed: list[str] = []
+
+    class BrokenGitHub(GitHubClient):
+        async def aclose(self) -> None:
+            closed.append("github")
+            raise RuntimeError("gh close failed")
+
+    class RecordingOpenAI(AsyncOpenAI):
+        async def close(self) -> None:
+            closed.append("openai")
+            await super().close()
+
+    handler = CodeReviewHandler(
+        review_settings,
+        github=BrokenGitHub("gh-token", GH),
+        openai_client=RecordingOpenAI(
+            api_key="sk-test", base_url=OPENAI, http_client=httpx.AsyncClient()
+        ),
+    )
+    with pytest.raises(RuntimeError, match="gh close failed"):
+        await handler.aclose()
+    assert closed == ["github", "openai"]
+
+
 def test_secrets_not_in_repr(settings: Settings) -> None:
     settings.openai_api_key = "sk-very-secret"
     assert "sk-very-secret" not in repr(settings)

@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, status
 
@@ -54,14 +55,17 @@ def create_app(settings: Settings | None = None, handlers: list[Handler] | None 
     async def webhook(
         request: Request,
         background: BackgroundTasks,
-        x_github_delivery: str | None = Header(default=None, alias="X-GitHub-Delivery"),
-        x_github_event: str | None = Header(default=None, alias="X-GitHub-Event"),
-        x_hub_signature_256: str | None = Header(default=None, alias="X-Hub-Signature-256"),
+        x_github_delivery: Annotated[str | None, Header(alias="X-GitHub-Delivery")] = None,
+        x_github_event: Annotated[str | None, Header(alias="X-GitHub-Event")] = None,
+        x_hub_signature_256: Annotated[str | None, Header(alias="X-Hub-Signature-256")] = None,
     ) -> dict[str, object]:
         content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit():
-            if int(content_length) > settings.max_webhook_bytes:
-                raise HTTPException(status_code=413, detail="payload too large")
+        if (
+            content_length
+            and content_length.isdigit()
+            and int(content_length) > settings.max_webhook_bytes
+        ):
+            raise HTTPException(status_code=413, detail="payload too large")
         body = await request.body()
         if len(body) > settings.max_webhook_bytes:
             raise HTTPException(status_code=413, detail="payload too large")
@@ -84,6 +88,8 @@ def create_app(settings: Settings | None = None, handlers: list[Handler] | None 
             payload = json.loads(body)
         except json.JSONDecodeError:
             raise HTTPException(status_code=400, detail="invalid json payload") from None
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="invalid json payload")
 
         action = payload.get("action")
         allowed = settings.pr_action_set

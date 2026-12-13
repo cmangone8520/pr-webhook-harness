@@ -116,5 +116,7 @@ class DependencyReviewHandler(LLMReviewHandler):
         await self._post(event, scope, result, self._model, [summary, *notes])
 
     async def aclose(self) -> None:
-        await super().aclose()
-        await self._http.aclose()
+        try:
+            await super().aclose()
+        finally:
+            await self._http.aclose()

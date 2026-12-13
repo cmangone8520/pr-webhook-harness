@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..config import Settings
-from ..dispatcher import run_handler
+from ..dispatcher import aclose_handlers, run_handler
 from ..events import PullRequestEvent
 from .base import Handler
 
@@ -34,5 +34,4 @@ class SequentialHandler(Handler):
             raise RuntimeError(f"failed: {', '.join(failed)}")
 
     async def aclose(self) -> None:
-        for handler in self.handlers:
-            await handler.aclose()
+        await aclose_handlers(self.handlers)

@@ -98,7 +98,8 @@ class ReviewAgent:
                 continue
 
             parsed = [
-                (call, call.function.name, _parse_args(call.function.arguments)) for call in calls
+                (call, call.function.name, parse_tool_args(call.function.arguments))
+                for call in calls
             ]
             for _, name, args in parsed:
                 if name == self._submit_name:
@@ -167,7 +168,7 @@ def _user_prompt(event: PullRequestEvent, diff: str, truncated: bool) -> str:
     )
 
 
-def _parse_args(raw: str | None) -> dict[str, Any]:
+def parse_tool_args(raw: str | None) -> dict[str, Any]:
     try:
         value = json.loads(raw or "{}")
     except json.JSONDecodeError:
