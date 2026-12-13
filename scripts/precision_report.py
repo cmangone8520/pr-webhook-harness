@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from prharness.config import Settings  # noqa: E402
-from prharness.precision import pr_outcomes, render_markdown, select_prs  # noqa: E402
+from prharness.precision import collect_outcomes, render_markdown, select_prs  # noqa: E402
 from prharness.review.github import GitHubClient  # noqa: E402
 
 
@@ -47,9 +47,7 @@ async def run(args: argparse.Namespace) -> int:
             limit=args.limit,
             since=_since(args.since) if args.since else None,
         )
-        outcomes = []
-        for number in numbers:
-            outcomes += await pr_outcomes(github, args.repo, number, login)
+        outcomes = await collect_outcomes(github, args.repo, numbers, login)
     finally:
         await github.aclose()
     if args.json:

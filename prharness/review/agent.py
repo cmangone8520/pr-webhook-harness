@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -93,25 +94,36 @@ class ReviewAgent:
                 messages.append({"role": "user", "content": f"Call {self._submit_name} now."})
                 continue
 
-            for call in calls:
-                name = call.function.name
-                args = _parse_args(call.function.arguments)
+            parsed = [
+                (call, call.function.name, _parse_args(call.function.arguments)) for call in calls
+            ]
+            for _, name, args in parsed:
                 if name == self._submit_name:
                     return _to_result(args)
+
+            outputs: list[str | None] = [None] * len(parsed)
+            pending: list[tuple[int, str]] = []
+            for idx, (_, name, args) in enumerate(parsed):
                 if name == "read_file" and file_reads < self._max_file_reads:
                     file_reads += 1
                     path = str(args.get("path", ""))
                     log.info(
                         "agent read_file path=%s pr=%s#%d", path, event.repo_full_name, event.number
                     )
-                    content = await read_file(path)
-                    output = (
+                    pending.append((idx, path))
+                elif name == "read_file":
+                    outputs[idx] = "File read budget exhausted; submit your review."
+                else:
+                    outputs[idx] = f"Unknown tool {name!r}."
+
+            if pending:
+                contents = await asyncio.gather(*(read_file(path) for _, path in pending))
+                for (idx, _), content in zip(pending, contents, strict=True):
+                    outputs[idx] = (
                         "File not found." if content is None else content[: self._max_file_chars]
                     )
-                elif name == "read_file":
-                    output = "File read budget exhausted; submit your review."
-                else:
-                    output = f"Unknown tool {name!r}."
+
+            for (call, _, _), output in zip(parsed, outputs, strict=True):
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
 
         raise RuntimeError("agent did not submit a review")
