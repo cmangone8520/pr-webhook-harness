@@ -5,6 +5,7 @@ description = "Generic GitHub webhook harness that dispatches pull request event
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "anyio>=4.14.2",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "httpx>=0.27",
