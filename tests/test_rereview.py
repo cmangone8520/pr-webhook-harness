@@ -219,10 +219,11 @@ async def test_scope_fetches_independent_github_calls_concurrently(
             return {"status": "ahead"}
 
         async def get_compare_diff(self, repo: str, base: str, head: str) -> str:
+            await self._pause()
             return INCREMENTAL
 
     settings.github_reviewer_login = "bot"
     h = CodeReviewHandler(settings, github=TrackingGitHub(), openai_client=object())  # type: ignore[arg-type]
     scope = await h._scope(event)
     assert scope is not None and scope.incremental
-    assert max_in_flight == 2
+    assert max_in_flight == 3

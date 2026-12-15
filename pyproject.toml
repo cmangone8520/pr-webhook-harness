@@ -5,7 +5,7 @@ description = "Generic GitHub webhook harness that dispatches pull request event
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.166",
     "h11>=0.16",
     "uvicorn[standard]>=0.30",
     "httpx>=0.27",
@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "httpx2>=2.12",
     "pytest>=9.0.3",
     "pytest-asyncio>=0.23",
     "pytest-bdd>=7",
