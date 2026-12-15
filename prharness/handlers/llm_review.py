@@ -164,14 +164,21 @@ class LLMReviewHandler(Handler):
         if last == event.head_sha:
             log.info("%s skipped: head already reviewed pr=%s#%d", self.name, repo, number)
             return None
-        previous, compare = await asyncio.gather(
-            self._previous_comments(event, {r["id"] for r in mine}),
-            self._github.get_compare(repo, last, event.head_sha),
-        )
+        # Fetch the diff with the compare status to save a round trip; dropped on rewritten history.
+        diff_task = asyncio.create_task(self._github.get_compare_diff(repo, last, event.head_sha))
+        try:
+            previous, compare = await asyncio.gather(
+                self._previous_comments(event, {r["id"] for r in mine}),
+                self._github.get_compare(repo, last, event.head_sha),
+            )
+        except BaseException:
+            _discard(diff_task)
+            raise
         if compare is None or compare.get("status") != "ahead":
+            _discard(diff_task)
             log.info("%s full re-review (history rewritten) pr=%s#%d", self.name, repo, number)
             return ReviewScope(pr_diff, pr_diff, previous=previous)
-        diff = await self._github.get_compare_diff(repo, last, event.head_sha)
+        diff = await diff_task
         diff = filter_files(diff, set(commentable_lines(pr_diff)))
         if not diff.strip():
             log.info("%s skipped: no new PR changes pr=%s#%d", self.name, repo, number)
@@ -264,6 +271,12 @@ class LLMReviewHandler(Handler):
             await self._github.aclose()
         finally:
             await self._openai.close()
+
+
+def _discard(task: asyncio.Task[str]) -> None:
+    """Cancel an unneeded fetch without leaving an unretrieved exception behind."""
+    task.cancel()
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
 def _drop_repeats(result: ReviewResult, previous: Sequence[PriorComment]) -> ReviewResult:
