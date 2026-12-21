@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir "pip>=26.2" && pip install --no-cache-dir .
 
 # Semgrep lives in its own venv: its dependency pins conflict with FastAPI's.
 RUN python -m venv --without-pip /opt/semgrep \
-    && pip --python /opt/semgrep install --no-cache-dir "semgrep==1.189.0"
+    && pip --python /opt/semgrep install --no-cache-dir "semgrep==1.190.0"
 ENV SEMGREP_BIN=/opt/semgrep/bin/semgrep
 
 RUN useradd --create-home appuser
