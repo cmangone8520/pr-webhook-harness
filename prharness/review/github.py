@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import quote
 
@@ -7,6 +8,7 @@ import httpx
 
 API_VERSION = "2022-11-28"
 _PAGE_SIZE = 100
+_PAGINATE_CONCURRENCY = 4
 
 
 def safe_repo_path(path: str) -> str | None:
@@ -118,19 +120,59 @@ class GitHubClient:
         return payload["data"]
 
     async def _paginate(self, url: str, max_pages: int = 10) -> list[dict[str, Any]]:
+        headers = {**self._headers, "Accept": "application/vnd.github+json"}
+        endpoint = httpx.URL(url)
+        numbered_url = endpoint.copy_with(params={"per_page": _PAGE_SIZE})
+        next_url: httpx.URL | None = None
         items: list[dict[str, Any]] = []
         for page in range(1, max_pages + 1):
             response = await self._client.get(
-                url,
-                params={"per_page": _PAGE_SIZE, "page": page},
-                headers={**self._headers, "Accept": "application/vnd.github+json"},
+                next_url or numbered_url.copy_set_param("page", page), headers=headers
             )
             response.raise_for_status()
             batch = response.json()
             items.extend(batch)
-            if len(batch) < _PAGE_SIZE:
+            if page == max_pages:
                 break
+            links = response.links
+            following = _pagination_link(endpoint, response.url, links.get("next", {}).get("url"))
+            next_page = _page_number(following)
+            if following is None or (next_page is not None and next_page > max_pages):
+                if next_url is not None or len(batch) < _PAGE_SIZE:
+                    break
+                continue
+            if page == 1 and next_page is not None:
+                last_url = _pagination_link(
+                    endpoint, response.url, links.get("last", {}).get("url")
+                )
+                last_page = _page_number(last_url)
+                if last_page is not None and last_page > next_page:
+                    pages = range(next_page, min(last_page, max_pages) + 1)
+                    for rows in await self._fetch_pages(following, pages, headers):
+                        items.extend(rows)
+                    break
+            next_url = following
         return items
+
+    async def _fetch_pages(
+        self, url: httpx.URL, pages: range, headers: dict[str, str]
+    ) -> list[list[dict[str, Any]]]:
+        semaphore = asyncio.Semaphore(_PAGINATE_CONCURRENCY)
+
+        async def fetch(page: int) -> list[dict[str, Any]]:
+            async with semaphore:
+                response = await self._client.get(url.copy_set_param("page", page), headers=headers)
+                response.raise_for_status()
+                return response.json()
+
+        tasks = [asyncio.create_task(fetch(page)) for page in pages]
+        try:
+            return await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     async def create_review(
         self,
@@ -150,6 +192,31 @@ class GitHubClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _pagination_link(endpoint: httpx.URL, base: httpx.URL, link: str | None) -> httpx.URL | None:
+    if not link:
+        return None
+    try:
+        url = base.join(link)
+    except (httpx.InvalidURL, ValueError):
+        return None
+    if url.userinfo or (url.scheme, url.host, url.port) != (
+        endpoint.scheme, endpoint.host, endpoint.port
+    ):
+        return None
+    return url
+
+
+def _page_number(url: httpx.URL | None) -> int | None:
+    page = url.params.get("page") if url is not None else None
+    if not page or not page.isascii() or not page.isdecimal():
+        return None
+    try:
+        number = int(page)
+    except ValueError:
+        return None
+    return number if number >= 2 else None
 
 
 def graphql_url(api_url: str) -> str:
