@@ -9,11 +9,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: pip install -e '.[dev]'
-      - run: pipx install semgrep==1.189.0
+      - run: pipx install semgrep==1.190.0
       - run: ruff check prharness tests examples scripts
       - run: pytest -q --cov --cov-report=term-missing --cov-fail-under=95
