@@ -74,6 +74,26 @@ diff --git a/web/a.ts b/web/a.ts
     assert changed_sources(js)["web/a.ts"].added_functions == {"total": 1, "load": 2}
 
 
+@pytest.mark.parametrize(
+    ("source", "tests", "expected"),
+    [
+        ("app/Payments.py", ["tests/TEST_PAYMENTS.py"], ["tests/TEST_PAYMENTS.py"]),
+        ("app/payments.py", ["tests/test_repayments.py"], []),
+        # IGNORECASE matches the long s (U+017F) as "s", which str.lower() does not
+        ("app/users.py", ["tests/test_u\u017fers.py"], ["tests/test_u\u017fers.py"]),
+        ("app/u\u017fers.py", ["tests/test_users.py"], ["tests/test_users.py"]),
+    ],
+)
+def test_candidate_tests_ignores_case(source: str, tests: list[str], expected: list[str]) -> None:
+    assert candidate_tests(source, tests) == expected
+
+
+def test_candidate_tests_keeps_the_first_matches_up_to_the_limit() -> None:
+    tests = [f"tests/{i}/test_payments.py" for i in range(9)]
+    assert candidate_tests("app/payments.py", tests) == tests[:5]
+    assert candidate_tests("app/payments.py", tests, limit=2) == tests[:2]
+
+
 def test_candidate_tests() -> None:
     assert candidate_tests("app/payments.py", [t for t in TREE if is_test_file(t)]) == [
         "tests/test_payments.py",
