@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import PurePosixPath
 
 _CODE_EXTENSIONS = {
@@ -97,12 +98,19 @@ def candidate_tests(source: str, test_paths: list[str], limit: int = 5) -> list[
     if len(stem) < 3:
         return []
     pattern = re.compile(rf"(?:^|[/_.-]){re.escape(stem)}(?:[/_.-]|$)", re.IGNORECASE)
-    return [t for t in test_paths if pattern.search(t)][:limit]
+    # A substring test rules out most paths far faster than the regex. It is skipped for
+    # non-ASCII text, where IGNORECASE can match what ``lower()`` misses.
+    needle = stem.lower() if stem.isascii() else ""
+    matches = (
+        t for t in test_paths if (needle in t.lower() or not t.isascii()) and pattern.search(t)
+    )
+    return list(islice(matches, limit))
 
 
 def test_map_context(
     sources: dict[str, ChangedSource], repo_tests: list[str], pr_tests: list[str]
 ) -> str:
+    tests = sorted(set(repo_tests) | set(pr_tests))
     entries = [
         {
             "path": s.path,
@@ -111,7 +119,7 @@ def test_map_context(
             "modified_functions": [
                 {"name": n, "first_changed_line": ln} for n, ln in s.modified_functions.items()
             ],
-            "candidate_tests": candidate_tests(s.path, sorted(set(repo_tests) | set(pr_tests))),
+            "candidate_tests": candidate_tests(s.path, tests),
         }
         for s in sources.values()
     ]
